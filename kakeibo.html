@@ -503,7 +503,7 @@ select{-webkit-appearance:auto;appearance:auto}
         <span style="font-size:12px;color:var(--warn)">円</span>
       </div>
       <button class="btn btn-primary" style="width:100%" onclick="saveSalary()">この月の給料を保存</button>
-      <div style="font-size:11px;color:var(--text-faint);margin-top:6px">未設定の月は基本給 200,000円で計算</div>
+      <div style="font-size:11px;color:var(--text-faint);margin-top:6px">未設定の月は基本給で計算（〜2027年3月 200,000円／2027年4月〜 230,000円）</div>
     </div>
 
     <div style="margin-bottom:20px">
@@ -589,7 +589,7 @@ select{-webkit-appearance:auto;appearance:auto}
       <div class="card-title" style="color:var(--danger)">データ管理</div>
       <button class="btn btn-ghost" style="width:100%;color:var(--danger);border-color:#E0C0C0" onclick="resetData()">すべてのデータを初期化する</button>
     </div>
-    <div style="text-align:center;font-size:11px;color:var(--text-faint);margin:18px 0 6px;font-family:var(--mono)">バージョン 2026-11-24 c</div>
+    <div style="text-align:center;font-size:11px;color:var(--text-faint);margin:18px 0 6px;font-family:var(--mono)">バージョン 2026-12-22 c</div>
   </div>
 </div>
 
@@ -606,6 +606,8 @@ try {
 
 // ── 定数 ──
 var BASE_SALARY = 200000;
+var BASE_SALARY_2027 = 230000; // 2027年4月〜の基本給
+function getBaseSalary(y,m){return (y*12+m>=2027*12+3)?BASE_SALARY_2027:BASE_SALARY;}
 var BONUS = 200000;
 var BONUS_MONTHS = [6,11];
 var VARIABLE_BUDGET = 70000;
@@ -841,7 +843,7 @@ function save(){try{localStorage.setItem('kakeibo_v6',JSON.stringify(S)); localS
 function mkey(y,m){return y+'-'+(m+1<10?'0':'')+(m+1);}
 function curKey(){return mkey(S.curY,S.curM);}
 function isBonus(m){return BONUS_MONTHS.indexOf(m)>=0;}
-function getSalary(y,m){var v=S.salaries[mkey(y,m)];return v!=null?v:BASE_SALARY;}
+function getSalary(y,m){var v=S.salaries[mkey(y,m)];return v!=null?v:getBaseSalary(y,m);}
 function getIncome(y,m){
   var sal=getSalary(y,m);
   var bonusAmt=S.bonuses&&S.bonuses[mkey(y,m)]||0;
@@ -1626,7 +1628,7 @@ function closeModal(e){
 
 var chartA=null,chartI=null;
 function renderGraphs(){
-  var labels=[],assetsArr=[],incomeArr=[];
+  var labels=[],assetsArr=[],incomeArr=[],baseArr=[];
   var y=START_Y,m=START_M;
   var ey=S.curY,em=S.curM;
   while(y<ey||(y===ey&&m<=em)){
@@ -1636,6 +1638,7 @@ function renderGraphs(){
     var assetVal=bkEntry?bkEntry.total:Math.round(acc2.assets);
     assetsArr.push(Math.round(assetVal/1000)/10);
     incomeArr.push(Math.round(getIncome(y,m)/1000)/10);
+    baseArr.push(getBaseSalary(y,m)/10000);
     m++;if(m>11){m=0;y++;}
   }
   if(!labels.length) return;
@@ -1651,15 +1654,16 @@ function renderGraphs(){
     var mo=parseInt(l.split('/')[1]);
     return (mo===7||mo===12)?'#1D9E75':'#1A3A5C';
   });
-  var iOpts={responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},annotation:{annotations:{baseLine:{type:'line',yMin:20,yMax:20,borderColor:'rgba(139,42,42,.85)',borderWidth:2}}}},scales:{x:{ticks:{font:{size:10}},grid:{display:false}},y:{min:0,ticks:{callback:function(v){return v+'万';},font:{size:10}},grid:{color:'rgba(120,120,120,.1)'}}}};
+  var iOpts={responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},annotation:{annotations:{}}},scales:{x:{ticks:{font:{size:10}},grid:{display:false}},y:{min:0,ticks:{callback:function(v){return v+'万';},font:{size:10}},grid:{color:'rgba(120,120,120,.1)'}}}};
   if(chartI){
     chartI.data.labels=labels;
     chartI.data.datasets[0].data=incomeArr;
     chartI.data.datasets[0].backgroundColor=iColors;
     chartI.data.datasets[0].borderColor=iBorderColors;
+    chartI.data.datasets[1].data=baseArr;
     chartI.update();
   } else {
-    chartI=new Chart(document.getElementById('chart-income'),{type:'bar',data:{labels:labels,datasets:[{data:incomeArr,backgroundColor:iColors,borderColor:iBorderColors,borderWidth:1.5,borderRadius:4}]},options:iOpts});
+    chartI=new Chart(document.getElementById('chart-income'),{type:'bar',data:{labels:labels,datasets:[{data:incomeArr,backgroundColor:iColors,borderColor:iBorderColors,borderWidth:1.5,borderRadius:4,order:2},{type:'line',data:baseArr,borderColor:'rgba(139,42,42,.85)',borderWidth:2,pointRadius:0,stepped:'middle',fill:false,order:1}]},options:iOpts});
   }
 
 }
@@ -2194,6 +2198,26 @@ document.getElementById('f-amount').addEventListener('keydown',function(e){if(e.
   var el=document.getElementById(id);
   if(el) el.addEventListener('input',updateBalancePreview);
 });
+
+
+// ===== 自動更新：開いたとき・アプリに戻ったときに最新版を確認し、新しければ自動で読み込み直す =====
+var APP_VERSION='2026-12-22 c';
+function checkForUpdate(){
+  try{
+    if(!navigator.onLine||location.protocol==='file:') return;
+    fetch(location.pathname+'?_='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.text():'';}).then(function(t){
+      var m=t&&t.match(/var APP_VERSION='([^']+)'/);
+      if(!m||m[1]===APP_VERSION) return;
+      var done=null;try{done=sessionStorage.getItem('kakeibo_upd');}catch(e){}
+      if(done===m[1]) return; // 同じ版で繰り返し読み込み直さない
+      try{sessionStorage.setItem('kakeibo_upd',m[1]);}catch(e){}
+      save();
+      location.replace(location.pathname+'?v='+encodeURIComponent(m[1]));
+    }).catch(function(){});
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',function(){if(!document.hidden) checkForUpdate();});
+setTimeout(checkForUpdate,1500);
 
 render();
 </script>
